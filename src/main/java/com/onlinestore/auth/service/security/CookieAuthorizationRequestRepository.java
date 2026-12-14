@@ -52,10 +52,10 @@ public class CookieAuthorizationRequestRepository
             return null;
         }
 
-        try (ObjectInputStream in = new ObjectInputStream(
+        try (ObjectInputStream input = new ObjectInputStream(
                 new ByteArrayInputStream(Base64.getUrlDecoder().decode(data)))) {
-            return (OAuth2AuthorizationRequest) in.readObject();
-        } catch (Exception e) {
+            return (OAuth2AuthorizationRequest) input.readObject();
+        } catch (Exception exception) {
             return null;
         }
     }
@@ -94,8 +94,8 @@ public class CookieAuthorizationRequestRepository
             mac.init(key);
             byte[] signature = mac.doFinal(data.getBytes(StandardCharsets.UTF_8));
             return Base64.getUrlEncoder().encodeToString(signature);
-        } catch (Exception e) {
-            throw new IllegalStateException("Could not sign cookie", e);
+        } catch (Exception exception) {
+            throw new IllegalStateException("Could not sign cookie", exception);
         }
     }
 
