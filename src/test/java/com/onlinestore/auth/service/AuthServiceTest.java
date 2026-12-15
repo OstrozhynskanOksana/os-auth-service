@@ -35,6 +35,7 @@ import tools.jackson.databind.ObjectMapper;
 class AuthServiceTest {
 
     private static final String EMAIL = "user@example.com";
+    private static final String NEW_EMAIL = "new@example.com";
     private static final String PASSWORD = "password123";
     private static final long USER_ID = 42L;
 
@@ -122,21 +123,48 @@ class AuthServiceTest {
     }
 
     @Test
-    void findOrRegisterOauth2User_whenUserExists_returnsExistingUser() {
+    void findOrRegisterOauth2User_whenUserExistsWithSameEmail_returnsUserWithoutChanges() {
         UserEntity user = user(null);
         when(userRepository.findByProviderAndProviderId(AuthProvider.GOOGLE, "google-id"))
                 .thenReturn(Optional.of(user));
 
         assertThat(authService.findOrRegisterOauth2User(EMAIL, "google-id")).isSameAs(user);
-        verify(userRepository, never()).save(any());
+        assertThat(user.getEmail()).isEqualTo(EMAIL);
+        verify(userRepository, never()).existsByEmail(EMAIL);
+        verify(userRepository, never()).save(user);
     }
 
     @Test
-    void findOrRegisterOauth2User_whenUserDoesNotExist_returnsNewUser() {
+    void findOrRegisterOauth2User_whenGoogleEmailChanged_updatesEmail() {
+        UserEntity user = user(null);
+        when(userRepository.findByProviderAndProviderId(AuthProvider.GOOGLE, "google-id"))
+                .thenReturn(Optional.of(user));
+        when(userRepository.existsByEmail(NEW_EMAIL)).thenReturn(false);
+
+        UserEntity result = authService.findOrRegisterOauth2User(NEW_EMAIL, "google-id");
+
+        assertThat(result.getEmail()).isEqualTo(NEW_EMAIL);
+    }
+
+    @Test
+    void findOrRegisterOauth2User_whenChangedEmailIsTaken_throwsEmailAlreadyExistsException() {
+        UserEntity user = user(null);
+        when(userRepository.findByProviderAndProviderId(AuthProvider.GOOGLE, "google-id"))
+                .thenReturn(Optional.of(user));
+        when(userRepository.existsByEmail(NEW_EMAIL)).thenReturn(true);
+
+        assertThatThrownBy(() -> authService.findOrRegisterOauth2User(NEW_EMAIL, "google-id"))
+                .isInstanceOf(EmailAlreadyExistsException.class);
+        assertThat(user.getEmail()).isEqualTo(EMAIL);
+    }
+
+    @Test
+    void findOrRegisterOauth2User_whenUserIsNew_savesUserAndOutboxEvent() {
         when(userRepository.save(any())).thenAnswer(call -> withId(call.getArgument(0)));
 
         UserEntity user = authService.findOrRegisterOauth2User("User@Example.com", "google-id");
 
+        verify(userRepository).save(user);
         assertThat(user.getEmail()).isEqualTo(EMAIL);
         assertThat(user.getProvider()).isEqualTo(AuthProvider.GOOGLE);
         assertThat(user.getProviderId()).isEqualTo("google-id");
