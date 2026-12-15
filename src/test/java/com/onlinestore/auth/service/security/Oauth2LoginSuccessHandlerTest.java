@@ -10,6 +10,7 @@ import com.onlinestore.auth.service.exceptions.EmailAlreadyExistsException;
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
@@ -59,6 +60,23 @@ class Oauth2LoginSuccessHandlerTest {
                 .thenThrow(new EmailAlreadyExistsException());
 
         assertThat(login(true).getStatus()).isEqualTo(409);
+    }
+
+    @Test
+    void onAuthenticationSuccess_whenConcurrentLoginCreatedUser_returnsOkWithToken()
+            throws IOException {
+        UserEntity user = new UserEntity();
+        user.setEmail(EMAIL);
+        when(authService.findOrRegisterOauth2User(EMAIL, "google-id"))
+                .thenThrow(new EmailAlreadyExistsException());
+        when(authService.findOauth2User("google-id")).thenReturn(Optional.of(user));
+        when(jwtService.generateToken(user)).thenReturn("jwt");
+
+        MockHttpServletResponse response = login(true);
+
+        assertThat(response.getStatus()).isEqualTo(200);
+        assertThat(response.getContentAsString())
+                .isEqualTo("{\"email\":\"user@example.com\",\"jwt\":\"jwt\"}");
     }
 
     @Test
