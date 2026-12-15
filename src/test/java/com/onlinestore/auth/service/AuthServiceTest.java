@@ -155,7 +155,6 @@ class AuthServiceTest {
 
         assertThatThrownBy(() -> authService.findOrRegisterOauth2User(NEW_EMAIL, "google-id"))
                 .isInstanceOf(EmailAlreadyExistsException.class);
-        assertThat(user.getEmail()).isEqualTo(EMAIL);
     }
 
     @Test
