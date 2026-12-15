@@ -27,11 +27,15 @@ public class GlobalExceptionHandler {
     }
 
     @ExceptionHandler(Exception.class)
-    @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
-    @ResponseBody
-    public ErrorResponse otherExceptionHandler(Exception exception) {
-        log.error("Internal server error: {}", exception.getMessage());
-        return build(HttpStatus.INTERNAL_SERVER_ERROR, exception.getMessage());
+    public ResponseEntity<ErrorResponse> otherExceptionHandler(Exception exception) {
+        if (exception instanceof org.springframework.web.ErrorResponse springErrorResponse) {
+            HttpStatus status = HttpStatus.valueOf(springErrorResponse.getStatusCode().value());
+            log.warn("Request rejected: {}", exception.getMessage());
+            return ResponseEntity.status(status).body(build(status, status.getReasonPhrase()));
+        }
+        log.error("Unexpected error", exception);
+        return ResponseEntity.internalServerError()
+                .body(build(HttpStatus.INTERNAL_SERVER_ERROR, "Internal server error"));
     }
 
     @ExceptionHandler(HttpMessageNotReadableException.class)

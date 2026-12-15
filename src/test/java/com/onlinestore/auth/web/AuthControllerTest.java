@@ -1,6 +1,7 @@
 package com.onlinestore.auth.web;
 
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -92,6 +93,29 @@ class AuthControllerTest {
         send("/auth/login", "{bad")
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.status").value("400 BAD_REQUEST"));
+    }
+
+    @Test
+    void login_whenMethodIsGet_returnsMethodNotAllowed() throws Exception {
+        mockMvc.perform(get("/auth/login"))
+                .andExpect(status().isMethodNotAllowed());
+    }
+
+    @Test
+    void unknownEndpoint_whenRequested_returnsNotFound() throws Exception {
+        send("/auth/unknown", VALID_BODY)
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void login_whenServiceThrowsUnexpectedException_returnsInternalServerErrorWithGenericMessage()
+            throws Exception {
+        when(authService.login(new LoginDtoRequest("user@example.com", "Password123!")))
+                .thenThrow(new RuntimeException("database is down"));
+
+        send("/auth/login", VALID_BODY)
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.message").value("Internal server error"));
     }
 
     private ResultActions send(String path, String body) throws Exception {
