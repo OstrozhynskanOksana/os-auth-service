@@ -59,6 +59,44 @@ class AuthEventPublisherTest {
     }
 
     @Test
+    void publishUserRegistered_whenLastAttemptFails_setsAttemptsToMax() {
+        OutboxEventEntity event = event(1L, KEY, PAYLOAD);
+        event.setAttempts(AuthEventPublisher.MAX_ATTEMPTS - 1);
+        when(outboxEventRepository.findTop100ByAttemptsLessThanOrderByIdAsc(
+                AuthEventPublisher.MAX_ATTEMPTS)).thenReturn(List.of(event));
+        when(kafkaTemplate.send(TOPIC, KEY, PAYLOAD))
+                .thenReturn(CompletableFuture.failedFuture(new RuntimeException("broker down")));
+
+        publisher.publishUserRegistered();
+
+        assertThat(event.getAttempts()).isEqualTo(AuthEventPublisher.MAX_ATTEMPTS);
+        verify(outboxEventRepository, never()).delete(event);
+    }
+
+    @Test
+    void publishUserRegistered_whenThreadIsInterrupted_stopsAndKeepsInterruptFlag() {
+        OutboxEventEntity firstEvent = event(1L, "1", "{\"userId\":1}");
+        OutboxEventEntity secondEvent = event(2L, "2", "{\"userId\":2}");
+        when(outboxEventRepository.findTop100ByAttemptsLessThanOrderByIdAsc(
+                AuthEventPublisher.MAX_ATTEMPTS)).thenReturn(List.of(firstEvent, secondEvent));
+        when(kafkaTemplate.send(TOPIC, "1", "{\"userId\":1}"))
+                .thenReturn(new CompletableFuture<>());
+
+        Thread.currentThread().interrupt();
+        boolean interrupted;
+        try {
+            publisher.publishUserRegistered();
+        } finally {
+            interrupted = Thread.interrupted();
+        }
+
+        assertThat(interrupted).isTrue();
+        assertThat(firstEvent.getAttempts()).isZero();
+        verify(outboxEventRepository, never()).delete(firstEvent);
+        verify(kafkaTemplate, never()).send(TOPIC, "2", "{\"userId\":2}");
+    }
+
+    @Test
     void publishUserRegistered_whenEventIsAtMaxAttempts_doesNotSendEvent() {
         when(outboxEventRepository.findTop100ByAttemptsLessThanOrderByIdAsc(
                 AuthEventPublisher.MAX_ATTEMPTS)).thenReturn(List.of());
