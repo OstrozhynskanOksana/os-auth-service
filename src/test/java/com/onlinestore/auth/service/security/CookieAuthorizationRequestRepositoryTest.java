@@ -1,9 +1,18 @@
 package com.onlinestore.auth.service.security;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mockStatic;
 
+import io.jsonwebtoken.io.Decoders;
+import io.jsonwebtoken.security.Keys;
 import jakarta.servlet.http.Cookie;
+import java.nio.charset.StandardCharsets;
+import java.security.NoSuchAlgorithmException;
+import java.util.Base64;
+import javax.crypto.Mac;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequest;
@@ -47,6 +56,34 @@ class CookieAuthorizationRequestRepositoryTest {
         MockHttpServletRequest request = requestWithCookie(data);
 
         assertThat(repository.loadAuthorizationRequest(request)).isNull();
+    }
+
+    @Test
+    void loadAuthorizationRequest_whenSignedDataIsNotSerializedRequest_returnsNull()
+            throws Exception {
+        String data = Base64.getUrlEncoder()
+                .encodeToString("not a serialized request".getBytes(StandardCharsets.UTF_8));
+        MockHttpServletRequest request = requestWithCookie(data + "." + sign(data));
+
+        assertThat(repository.loadAuthorizationRequest(request)).isNull();
+    }
+
+    @Test
+    void saveAuthorizationRequest_whenSigningFails_throwsIllegalStateException() {
+        OAuth2AuthorizationRequest authorizationRequest = authorizationRequest();
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        try (MockedStatic<Mac> mac = mockStatic(Mac.class)) {
+            mac.when(() -> Mac.getInstance("HmacSHA256"))
+                    .thenThrow(new NoSuchAlgorithmException("HmacSHA256"));
+
+            assertThatThrownBy(() -> repository.saveAuthorizationRequest(
+                    authorizationRequest, request, response))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessage("Could not sign cookie")
+                    .hasCauseInstanceOf(NoSuchAlgorithmException.class);
+        }
     }
 
     @Test
@@ -97,6 +134,13 @@ class CookieAuthorizationRequestRepositoryTest {
         repository.saveAuthorizationRequest(
                 authorizationRequest, new MockHttpServletRequest(), response);
         return response.getCookie(COOKIE_NAME).getValue();
+    }
+
+    private static String sign(String data) throws Exception {
+        Mac mac = Mac.getInstance("HmacSHA256");
+        mac.init(Keys.hmacShaKeyFor(Decoders.BASE64.decode(SECRET)));
+        byte[] signature = mac.doFinal(data.getBytes(StandardCharsets.UTF_8));
+        return Base64.getUrlEncoder().encodeToString(signature);
     }
 
     private static MockHttpServletRequest requestWithCookie(String value) {

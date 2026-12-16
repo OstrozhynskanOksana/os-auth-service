@@ -66,12 +66,22 @@ checkstyle {
     configFile = file("config/checkstyle/checkstyle.xml")
     maxWarnings = 0
 }
+val coverageExclusions = listOf(
+    "com/onlinestore/auth/AuthServiceApplication*",
+    "com/onlinestore/auth/config/OpenApiConfig*",
+    "com/onlinestore/auth/data/entity/**",
+    "com/onlinestore/auth/web/dto/**",
+    "com/onlinestore/auth/service/exceptions/**",
+)
 
 tasks.jacocoTestReport {
     dependsOn(tasks.test)
+    classDirectories.setFrom(
+        files(classDirectories.files.map { fileTree(it) { exclude(coverageExclusions) } })
+    )
     reports {
-        xml.required = true   // machine-readable, for SonarCloud
-        html.required = true  // human-readable, open in a browser
+        xml.required = true
+        html.required = true
     }
 }
 
@@ -83,6 +93,10 @@ sonar {
         property(
             "sonar.coverage.jacoco.xmlReportPaths",
             layout.buildDirectory.file("reports/jacoco/test/jacocoTestReport.xml").get().asFile.path
+        )
+        property(
+            "sonar.coverage.exclusions",
+            coverageExclusions.joinToString(",") { "src/main/java/${it.removeSuffix("*")}*" }
         )
     }
 }
