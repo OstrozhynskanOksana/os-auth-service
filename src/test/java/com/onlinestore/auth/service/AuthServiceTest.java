@@ -115,6 +115,16 @@ class AuthServiceTest {
     }
 
     @Test
+    void login_whenUserHasNoPassword_throwsInvalidCredentialsException() {
+        when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(user(null)));
+        LoginDtoRequest request = new LoginDtoRequest(EMAIL, PASSWORD);
+
+        assertThatThrownBy(() -> authService.login(request))
+                .isInstanceOf(InvalidCredentialsException.class);
+        verify(passwordEncoder, never()).matches(any(), any());
+    }
+
+    @Test
     void login_whenEmailIsNotRegistered_throwsInvalidCredentialsException() {
         LoginDtoRequest request = new LoginDtoRequest(EMAIL, PASSWORD);
         when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.empty());
@@ -176,6 +186,15 @@ class AuthServiceTest {
 
         assertThatThrownBy(() -> authService.findOrRegisterOauth2User(EMAIL, "google-id"))
                 .isInstanceOf(EmailAlreadyExistsException.class);
+    }
+
+    @Test
+    void findOauth2User_whenUserExists_returnsUser() {
+        UserEntity user = user(null);
+        when(userRepository.findByProviderAndProviderId(AuthProvider.GOOGLE, "google-id"))
+                .thenReturn(Optional.of(user));
+
+        assertThat(authService.findOauth2User("google-id")).containsSame(user);
     }
 
     private void assertUserRegisteredEventSaved() {

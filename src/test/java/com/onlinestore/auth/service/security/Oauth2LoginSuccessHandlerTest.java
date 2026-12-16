@@ -90,11 +90,21 @@ class Oauth2LoginSuccessHandlerTest {
         assertThat(session.isInvalid()).isTrue();
     }
 
+    @Test
+    void onAuthenticationSuccess_whenEmailIsMissing_returnsForbidden() throws IOException {
+        MockHttpServletResponse response =
+                login(Map.of("sub", "google-id", "email_verified", true));
+
+        assertThat(response.getStatus()).isEqualTo(403);
+        verifyNoInteractions(authService);
+    }
+
     private MockHttpServletResponse login(boolean emailVerified) throws IOException {
-        DefaultOAuth2User principal = new DefaultOAuth2User(
-                List.of(),
-                Map.of("sub", "google-id", "email", EMAIL, "email_verified", emailVerified),
-                "sub");
+        return login(Map.of("sub", "google-id", "email", EMAIL, "email_verified", emailVerified));
+    }
+
+    private MockHttpServletResponse login(Map<String, Object> attributes) throws IOException {
+        DefaultOAuth2User principal = new DefaultOAuth2User(List.of(), attributes, "sub");
         MockHttpServletResponse response = new MockHttpServletResponse();
 
         new Oauth2LoginSuccessHandler(authService, jwtService, new JsonMapper())
