@@ -1,0 +1,136 @@
+name: CD
+
+# Runs after CI has finished on main
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: write # to publish the jar in GitHub Releases
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: eu-north-1
+  INSTANCE_ID: i-0838a173b2ecc57e7
+
+jobs:
+  deploy:
+    # Deploy only pushes to main, and only if CI passed
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout the commit that passed CI
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - name: Set up JDK
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 25
+
+      - name: Set up Gradle (with cache)
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Build jar
+        run: |
+          ./gradlew bootJar
+          mkdir release
+          cp build/libs/auth-service-0.0.1-SNAPSHOT.jar release/auth-service.jar
+
+      - name: Publish jar to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: build-${{ github.run_number }}-${{ github.run_attempt }}
+          COMMIT: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          gh release create "$TAG" release/auth-service.jar --target "$COMMIT" --title "$TAG" --notes "Commit $COMMIT"
+          echo "JAR_URL=https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/auth-service.jar" >> "$GITHUB_ENV"
+          echo "JAR_SHA256=$(sha256sum release/auth-service.jar | cut -d ' ' -f 1)" >> "$GITHUB_ENV"
+
+      - name: Deploy to EC2 through SSM
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        run: |
+          # This script runs on the server
+          cat > deploy.sh <<'EOF'
+          set -eu
+          cd /home/ubuntu/auth-service
+
+          is_healthy() {
+            for i in $(seq 1 30); do
+              if curl -fsS -o /dev/null http://localhost:8081/actuator/health 2>/dev/null; then
+                return 0
+              fi
+              sleep 3
+            done
+            return 1
+          }
+
+          # Download the new jar and check that it is not damaged
+          curl -fsSL --retry 3 -o auth-service.jar.new "$JAR_URL"
+          echo "$JAR_SHA256  auth-service.jar.new" | sha256sum -c -
+
+          # Keep the current jar for rollback, then replace it
+          cp -p auth-service.jar auth-service.jar.prev
+          chown ubuntu:ubuntu auth-service.jar.new
+          mv auth-service.jar.new auth-service.jar
+          systemctl restart auth-service
+
+          if is_healthy; then
+            echo "Deployed"
+            exit 0
+          fi
+
+          echo "New version is not healthy, rolling back"
+          # Service logs are not printed here: workflow logs of a public repository are public
+          echo "See the reason on the server: journalctl -u auth-service"
+          mv auth-service.jar.prev auth-service.jar
+          systemctl restart auth-service
+          if is_healthy; then
+            echo "Previous version is running"
+          else
+            echo "Previous version is not healthy either"
+          fi
+          exit 1
+          EOF
+
+          # Put the jar address and checksum at the top of the script
+          { echo "JAR_URL='$JAR_URL'"; echo "JAR_SHA256='$JAR_SHA256'"; cat deploy.sh; } > command.sh
+          jq -n --rawfile script command.sh \
+            '{commands: [$script], executionTimeout: ["400"]}' > parameters.json
+
+          COMMAND_ID=$(aws ssm send-command \
+            --instance-ids "$INSTANCE_ID" \
+            --document-name AWS-RunShellScript \
+            --timeout-seconds 60 \
+            --parameters file://parameters.json \
+            --query Command.CommandId --output text)
+
+          # Wait for the server to finish
+          STATUS=Pending
+          for i in $(seq 1 100); do
+            sleep 5
+            STATUS=$(aws ssm get-command-invocation \
+              --command-id "$COMMAND_ID" --instance-id "$INSTANCE_ID" \
+              --query Status --output text) || STATUS=Pending
+            echo "Status: $STATUS"
+            case "$STATUS" in
+              Pending|InProgress|Delayed) ;;
+              *) break ;;
+            esac
+          done
+
+          aws ssm get-command-invocation \
+            --command-id "$COMMAND_ID" --instance-id "$INSTANCE_ID" \
+            --query '[StandardOutputContent, StandardErrorContent]' --output text
+          [ "$STATUS" = "Success" ]
